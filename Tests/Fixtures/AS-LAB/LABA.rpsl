@@ -1,0 +1,63 @@
+person:     Synthetic Registry Contact
+nic-hdl:    CONTACT-LABA
+address:    Documentation only
+phone:      +1 202 555 0100
+e-mail:     lab@example.invalid
+mnt-by:     LABA-MNT
+source:     LABA
+
+mntner:     LABA-MNT
+admin-c:    CONTACT-LABA
+upd-to:     lab@example.invalid
+auth:       BCRYPT-PW DummyValue
+mnt-by:     LABA-MNT
+source:     LABA
+
+aut-num:    AS64496
+as-name:    LABA-ONE
+admin-c:    CONTACT-LABA
+tech-c:     CONTACT-LABA
+mnt-by:     LABA-MNT
+source:     LABA
+
+aut-num:    AS64497
+as-name:    LABA-TWO
+admin-c:    CONTACT-LABA
+tech-c:     CONTACT-LABA
+mnt-by:     LABA-MNT
+source:     LABA
+
+as-set:     AS-LAB
+members:    AS64497, AS-LAB-CHILD
+mnt-by:     LABA-MNT
+source:     LABA
+
+as-set:     AS-LAB-CHILD
+members:    AS64496, AS64497
+mnt-by:     LABA-MNT
+source:     LABA
+
+route:      192.0.2.0/25
+origin:     AS64496
+mnt-by:     LABA-MNT
+source:     LABA
+
+route:      192.0.2.128/25
+origin:     AS64496
+mnt-by:     LABA-MNT
+source:     LABA
+
+route6:     2001:db8::/48
+origin:     AS64496
+mnt-by:     LABA-MNT
+source:     LABA
+
+route:      192.0.2.0/25
+origin:     AS64497
+mnt-by:     LABA-MNT
+source:     LABA
+
+route6:     2001:db8:1::/48
+origin:     AS64497
+mnt-by:     LABA-MNT
+source:     LABA
