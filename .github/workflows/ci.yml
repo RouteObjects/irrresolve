@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: irrresolve-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    # Both native runners use the same Swift 6.2.4 Jammy multi-architecture image.
+    container:
+      image: swift:6.2.4-jammy@sha256:af5d222ef7e25779bfc52b078c1e92b2e0c4e1ab29d24ace4533e25f8c3ec8c8
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Check build environment
+        run: |
+          git config --global --add safe.directory "${GITHUB_WORKSPACE}"
+          swift --version
+          python3 --version
+          uname -m
+
+      - name: Check Swift formatting
+        if: matrix.arch == 'x86_64'
+        run: swift format lint --strict --recursive --configuration .swift-format.json Package.swift Sources Tests
+
+      - name: Build debug executable with pinned dependencies
+        run: swift build --force-resolved-versions --product irrresolve
+
+      - name: Run Swift tests
+        run: swift test --force-resolved-versions
+
+      - name: Build release executable
+        run: swift build --force-resolved-versions -c release --product irrresolve
+
+      # CHANGE: Exercise the shipped CLI's raw and JSON bytes on both architectures;
+      # Swift unit tests alone don't cover the executable-to-IRRd path.
+      - name: Test release CLI against the loopback AS-LAB fixture
+        run: |
+          .build/release/irrresolve --version
+          .build/release/irrresolve as-set --help >/dev/null
+          python3 -B scripts/test-as-lab.py .build/release/irrresolve
+          git diff --exit-code -- Package.resolved
