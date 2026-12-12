@@ -20,7 +20,9 @@ let package = Package(
     platforms: [.macOS(.v15)],
     products: [.executable(name: "irrresolve", targets: ["IRRResolveExecutable"])],
     dependencies: [
-        .package(url: "https://github.com/RouteObjects/swift-irrd-client.git", .upToNextMinor(from: "0.2.0")),
+        // CHANGE: Use the sibling checkout until the route-set API has a published tag.
+        .package(path: "../swift-irrd-client"),
+        .package(url: "https://github.com/RouteObjects/swift-cidr.git", .upToNextMinor(from: "0.11.0")),
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.7.0"),
     ],
     targets: [
@@ -29,11 +31,15 @@ let package = Package(
             name: "IRRResolveCLI",
             dependencies: [
                 .product(name: "IRRdClient", package: "swift-irrd-client"),
+                .product(name: "CIDR", package: "swift-cidr"),
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
         ),
         .executableTarget(name: "IRRResolveExecutable", dependencies: ["IRRResolveCLI"]),
-        .testTarget(name: "IRRResolveCLITests", dependencies: ["IRRResolveCLI"]),
+        .testTarget(
+            name: "IRRResolveCLITests",
+            dependencies: ["IRRResolveCLI", .product(name: "CIDR", package: "swift-cidr")]
+        ),
     ],
     swiftLanguageModes: [.v6]
 )
