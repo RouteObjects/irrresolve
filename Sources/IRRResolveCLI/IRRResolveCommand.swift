@@ -21,8 +21,8 @@ package struct IRRResolveCommand: AsyncParsableCommand {
     package static let configuration = CommandConfiguration(
         commandName: "irrresolve",
         abstract: "Resolve routing registry sets using compact IRRd Whois.",
-        version: "0.1.0",
-        subcommands: [ASSetCommand.self]
+        version: "0.2.0",
+        subcommands: [ASSetCommand.self, RouteSetCommand.self]
     )
 
     package init() {}
@@ -37,6 +37,79 @@ struct ASSetCommand: AsyncParsableCommand {
     @Argument(help: "AS-set name, for example AS-CUSTOMERS.")
     var name: String
 
+    @OptionGroup var options: LookupOptions
+
+    func run() async throws {
+        let root: ASSetName
+        do {
+            root = try ASSetName(name)
+        } catch {
+            throw ValidationError("Expected an AS-set name such as AS-CUSTOMERS.")
+        }
+        try await options.writeResult { configuration in
+            let result = try await IRRdASSetClient(configuration: configuration).resolveASSet(root)
+            return try MembershipOutput.render(result, as: options.format)
+        }
+    }
+}
+
+struct RouteSetCommand: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "route-set",
+        abstract: "List exact prefixes and RPSL length selectors for one route-set, including nested sets.",
+        discussion: "Bare CIDRs match exactly. Choose one output family; the entire IRRd reply is validated."
+    )
+
+    @Argument(help: "Route-set name, for example RS-CUSTOMERS.")
+    var name: String
+
+    @Flag var family: RouteFamily = .ipv4
+    @OptionGroup var options: LookupOptions
+
+    func run() async throws {
+        let root: RouteSetName
+        do {
+            root = try RouteSetName(name)
+        } catch {
+            throw ValidationError("Expected a route-set name such as RS-CUSTOMERS.")
+        }
+        try await options.writeResult { configuration in
+            // CHANGE: Resolve once, then project the validated reply to the selected family.
+            let result = try await IRRdRouteSetClient(configuration: configuration).resolveRouteSet(root)
+            let query = QueryContext(host: result.host, port: result.port, sources: result.selectedSources)
+            switch family {
+            case .ipv4:
+                return try RouteSetOutput.render(
+                    result.ipv4Selectors, name: result.name.value, query: query, as: options.format)
+            case .ipv6:
+                return try RouteSetOutput.render(
+                    result.ipv6Selectors, name: result.name.value, query: query, as: options.format)
+            }
+        }
+    }
+}
+
+enum RouteFamily: EnumerableFlag {
+    case ipv4, ipv6
+
+    static func name(for value: Self) -> NameSpecification {
+        switch value {
+        case .ipv4: .customShort("4")
+        case .ipv6: .customShort("6")
+        }
+    }
+
+    static func help(for value: Self) -> ArgumentHelp? {
+        switch value {
+        case .ipv4: "Write IPv4 selectors."
+        case .ipv6: "Write IPv6 selectors."
+        }
+    }
+}
+
+// CHANGE: Both subcommands share connection options, output flags, and the
+// single-write boundary. Only route-set has an address family.
+struct LookupOptions: ParsableArguments {
     @Flag var format: MembershipOutputFormat = .raw
 
     @Option(help: "IRRd host to query over plaintext TCP.")
@@ -54,17 +127,10 @@ struct ASSetCommand: AsyncParsableCommand {
     @Option(help: "Timeout for each complete IRRd response in seconds.")
     var queryTimeout = 30.0
 
-    mutating func run() async throws {
-        let root: ASSetName
-        do {
-            root = try ASSetName(name)
-        } catch {
-            throw ValidationError("Expected an AS-set name such as AS-CUSTOMERS.")
-        }
+    func writeResult(_ lookup: (IRRdSessionConfiguration) async throws -> Data) async throws {
         let configuration = try sessionConfiguration()
         do {
-            let result = try await IRRdASSetClient(configuration: configuration).resolveASSet(root)
-            let payload = try MembershipOutput.render(result, as: format)
+            let payload = try await lookup(configuration)
             // CHANGE: Finish lookup and rendering before the only stdout write; even a
             // late malformed member must not leave a plausible partial raw/JSON result.
             try FileHandle.standardOutput.write(contentsOf: payload)
@@ -107,8 +173,8 @@ extension MembershipOutputFormat: EnumerableFlag {
 
     static func help(for value: Self) -> ArgumentHelp? {
         switch value {
-        case .raw: "Write one AS-prefixed ASN per line."
-        case .json: "Write a JSON object with numeric ASNs and query context."
+        case .raw: "Write one result per line."
+        case .json: "Write a JSON object with results and query context."
         }
     }
 }

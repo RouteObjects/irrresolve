@@ -57,9 +57,11 @@ jobs:
 
       # CHANGE: Exercise the shipped CLI's raw and JSON bytes on both architectures;
       # Swift unit tests alone don't cover the executable-to-IRRd path.
-      - name: Test release CLI against the loopback AS-LAB fixture
+      - name: Test release CLI against the loopback AS-LAB and RS-LAB fixtures
         run: |
           .build/release/irrresolve --version
           .build/release/irrresolve as-set --help >/dev/null
+          .build/release/irrresolve route-set --help >/dev/null
           python3 -B scripts/test-as-lab.py .build/release/irrresolve
+          python3 -B scripts/test-rs-lab.py .build/release/irrresolve
           git diff --exit-code -- Package.resolved

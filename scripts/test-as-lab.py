@@ -2,96 +2,30 @@
 # SPDX-License-Identifier: Apache-2.0
 """Test a built irrresolve against a scripted, loopback-only IRRd peer (not a real server)."""
 
-import argparse
 import json
-import re
-import select
-import socket
-import subprocess
-import sys
-import unittest
-from pathlib import Path
+
+from irrd_lab import FIXTURES, HOST, LabTests, frame
 
 
-FIXTURE = Path(__file__).resolve().parents[1] / "Tests" / "Fixtures" / "AS-LAB"
-HOST = "127.0.0.1"
-TIMEOUT = 8
+# Both files are verbatim from swift-irrd-client 0.2.0, Tests/Fixtures/AS-LAB
+# (asns.txt is upstream's expected/asns.txt).
+FIXTURE = FIXTURES / "AS-LAB"
 
 
-def frame(text):
-    payload = (text + "\n").encode("ascii")
-    return f"A{len(payload)}\n".encode("ascii") + payload + b"C\n"
-
-
-def fixture_reply():
-    # Both files are verbatim from swift-irrd-client 0.2.0, Tests/Fixtures/AS-LAB
-    # (asns.txt is upstream's expected/asns.txt). Never use the expected output to
-    # generate the wire reply: the shared ASN must occur twice, and out of order.
-    records = {}
-    for block in (FIXTURE / "LABA.rpsl").read_text(encoding="ascii").strip().split("\n\n"):
-        fields = dict(re.findall(r"^([a-z0-9-]+):[ \t]+(.+)$", block, re.MULTILINE))
-        if "as-set" in fields and fields["source"] == "LABA":
-            records[fields["as-set"]] = fields["members"].split(", ")
-    direct, child = records["AS-LAB"]
-    return frame(" ".join([direct, *records[child]]))
-
-
-class ASLabTests(unittest.TestCase):
-    def invoke(self, flags, reply=None, *, valid_reply=True, root="as-lab"):
-        """Serve at most one synchronous, bounded session; None means no I/O is permitted."""
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
-            listener.bind((HOST, 0))
-            listener.listen(1)
-            listener.settimeout(TIMEOUT)
-            port = listener.getsockname()[1]
-            args = [
-                self.binary, "as-set", "--host", HOST, "--port", str(port),
-                "--sources", "laba", *flags, root,
-            ]
-            with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                  stderr=subprocess.PIPE) as proc:
-                try:
-                    if reply is not None:
-                        connection, _ = listener.accept()
-                        with connection:
-                            connection.settimeout(TIMEOUT)
-                            with connection.makefile("rb") as stream:
-                                # Include a second discovered source to prove that the CLI
-                                # reports the selected list, not the advertised default list.
-                                script = [
-                                    (b"!!\n", None),
-                                    (b"!n irrresolve\n", b"C\n"),
-                                    (b"!s-lc\n", frame("ALT,LABA")),
-                                    (b"!sLABA\n", b"C\n"),
-                                    (b"!iAS-LAB,1\n", reply),
-                                ]
-                                if valid_reply:
-                                    script.append((b"!q\n", None))
-                                for request, response in script:
-                                    self.assertEqual(stream.readline(512), request)
-                                    if response is not None:
-                                        connection.sendall(response)
-                                if valid_reply:
-                                    self.assertEqual(stream.read(1), b"", "unexpected command after !q")
-                    stdout, stderr = proc.communicate(timeout=TIMEOUT)
-                    # A connection even to an unaccepted socket is observable in the backlog.
-                    self.assertFalse(select.select([listener], [], [], 0)[0], "unexpected connection")
-                    return proc.returncode, stdout, stderr, port
-                finally:
-                    if proc.poll() is None:
-                        proc.kill()
-                        proc.communicate(timeout=TIMEOUT)
+class ASLabTests(LabTests):
+    kind = "as-set"
+    name = "AS-LAB"
 
     def test_raw_and_explicit_raw(self):
         expected = (FIXTURE / "asns.txt").read_bytes()
         for flags in [[], ["--raw"]]:
             with self.subTest(flags=flags):
-                code, stdout, stderr, _ = self.invoke(flags, fixture_reply())
+                code, stdout, stderr, _ = self.invoke(flags, self.fixture_reply())
                 self.assertEqual((code, stdout, stderr), (0, expected, b""))
 
     def test_json_with_members_and_empty_not_found(self):
         asns = [int(line[2:]) for line in (FIXTURE / "asns.txt").read_bytes().splitlines()]
-        for flags, reply, expected in [(["--json"], fixture_reply(), asns), (["-j"], b"D\n", [])]:
+        for flags, reply, expected in [(["--json"], self.fixture_reply(), asns), (["-j"], b"D\n", [])]:
             with self.subTest(flags=flags):
                 code, stdout, stderr, port = self.invoke(flags, reply)
                 self.assertEqual((code, stderr), (0, b""))
@@ -135,7 +69,4 @@ class ASLabTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", type=Path, help="path to the built irrresolve executable")
-    ASLabTests.binary = str(parser.parse_args().binary.resolve(strict=True))
-    unittest.main(argv=[sys.argv[0]], verbosity=2)
+    ASLabTests.main()

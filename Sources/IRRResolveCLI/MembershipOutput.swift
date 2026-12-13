@@ -18,20 +18,21 @@ enum MembershipOutputFormat: CaseIterable, Sendable {
     case raw, json
 }
 
+/// The server and ordered sources for one lookup, not per-member provenance.
+struct QueryContext: Encodable {
+    let host: String
+    let port: Int
+    let sources: [String]
+    let mode = "server-recursive"
+}
+
 /// The CLI's JSON schema, not a second model for resolving AS-sets.
 struct MembershipDocument: Encodable {
-    struct Query: Encodable {
-        let host: String
-        let port: Int
-        let sources: [String]
-        let mode = "server-recursive"
-    }
-
     let schemaVersion = 1
     let kind = "as-set"
     let name: String
     let members: [UInt32]
-    let query: Query
+    let query: QueryContext
 }
 
 enum MembershipOutput {
@@ -59,29 +60,38 @@ enum MembershipOutput {
     static func render(
         _ document: MembershipDocument, as format: MembershipOutputFormat, limit: Int = maximumBytes
     ) throws -> Data {
-        var data = Data()
         switch format {
-        case .raw:
-            for member in document.members {
-                let line = "AS\(member)\n".utf8
-                guard line.count <= limit - data.count else { throw Failure.tooLarge(limit: limit) }
-                data.append(contentsOf: line)
-            }
-        case .json:
-            // CHANGE: A server-selected source list may outgrow the output budget on its
-            // own. Reject it before asking Foundation to allocate the complete JSON buffer.
-            var remaining = limit
-            for source in document.query.sources {
-                let bytes = source.utf8.count
-                guard remaining >= 3, bytes <= remaining - 3 else { throw Failure.tooLarge(limit: limit) }
-                remaining -= bytes + 3  // Quotes and a separator (or the closing bracket).
-            }
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-            data = try encoder.encode(document)
-            guard data.count < limit else { throw Failure.tooLarge(limit: limit) }
+        case .raw: try raw(document.members, limit: limit) { "AS\($0)" }
+        case .json: try json(document, sources: document.query.sources, limit: limit)
+        }
+    }
+
+    // CHANGE: Both commands enforce the same byte budget, including the final LF.
+    static func raw<Member>(_ members: [Member], limit: Int, line: (Member) -> String) throws -> Data {
+        var data = Data()
+        for member in members {
+            let bytes = line(member).utf8
+            guard limit > data.count, bytes.count < limit - data.count else { throw Failure.tooLarge(limit: limit) }
+            data.append(contentsOf: bytes)
             data.append(0x0A)
         }
+        return data
+    }
+
+    static func json(_ document: some Encodable, sources: [String], limit: Int) throws -> Data {
+        // CHANGE: A server-selected source list may outgrow the output budget on its
+        // own. Reject it before asking Foundation to allocate the complete JSON buffer.
+        var remaining = limit
+        for source in sources {
+            let bytes = source.utf8.count
+            guard remaining >= 3, bytes <= remaining - 3 else { throw Failure.tooLarge(limit: limit) }
+            remaining -= bytes + 3  // Quotes and a separator (or the closing bracket).
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        var data = try encoder.encode(document)
+        guard data.count < limit else { throw Failure.tooLarge(limit: limit) }
+        data.append(0x0A)
         return data
     }
 }

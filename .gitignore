@@ -7,3 +7,4 @@ xcuserdata/
 *.xcuserstate
 .netrc
 .env
+__pycache__/

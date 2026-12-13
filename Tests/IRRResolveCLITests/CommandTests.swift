@@ -20,19 +20,19 @@ struct CommandTests {
     @Test
     func defaultsAndEndpointOverrides() throws {
         let defaults = try ASSetCommand.parse(["AS-LAB"])
-        #expect(defaults.format == .raw)
-        let defaultConfig = try defaults.sessionConfiguration()
+        #expect(defaults.options.format == .raw)
+        let defaultConfig = try defaults.options.sessionConfiguration()
         #expect(defaultConfig.host == "rr.ntt.net")
         #expect(defaultConfig.port == 43)
         #expect(defaultConfig.sources == nil)
         #expect(defaultConfig.connectTimeout == .seconds(10))
         #expect(defaultConfig.queryTimeout == .seconds(30))
 
-        let options = try ASSetCommand.parse([
+        let command = try ASSetCommand.parse([
             "--host", "127.0.0.1", "--port", "4343", "--sources", "LABA,LABB",
             "--connect-timeout", "0.5", "--query-timeout", "1.5", "AS-LAB",
         ])
-        let config = try options.sessionConfiguration()
+        let config = try command.options.sessionConfiguration()
         #expect(config.host == "127.0.0.1")
         #expect(config.port == 4343)
         #expect(config.sources == ["LABA", "LABB"])
@@ -42,7 +42,7 @@ struct CommandTests {
 
     @Test(arguments: ["--json", "-j"])
     func jsonAliases(_ flag: String) throws {
-        #expect(try ASSetCommand.parse([flag, "AS-LAB"]).format == .json)
+        #expect(try ASSetCommand.parse([flag, "AS-LAB"]).options.format == .json)
     }
 
     @Test(arguments: [
@@ -56,7 +56,7 @@ struct CommandTests {
     @Test(arguments: ["0", "-1", "nan", "inf", "1e100", "1e-12"])
     func rejectsUnrepresentableTimeouts(_ value: String) {
         #expect(throws: (any Error).self) {
-            try ASSetCommand.parse(["--query-timeout=\(value)", "AS-LAB"]).sessionConfiguration()
+            try ASSetCommand.parse(["--query-timeout=\(value)", "AS-LAB"]).options.sessionConfiguration()
         }
     }
 

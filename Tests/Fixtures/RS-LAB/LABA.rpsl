@@ -1,0 +1,32 @@
+person:     Synthetic Route Set Contact
+nic-hdl:    CONTACT-RSLAB
+address:    Documentation only
+phone:      +1 202 555 0100
+e-mail:     lab@example.invalid
+mnt-by:     RSLAB-MNT
+source:     LABA
+
+mntner:     RSLAB-MNT
+admin-c:    CONTACT-RSLAB
+upd-to:     lab@example.invalid
+auth:       BCRYPT-PW DummyValue
+mnt-by:     RSLAB-MNT
+source:     LABA
+
+route-set:  RS-LAB
+members:    203.0.113.128/26^-, 198.51.100.0/25, 192.0.2.0/24^26-27
+mp-members: 2001:db8:30::/48^-, RS-LAB-CHILD, 2001:db8:10::/48, 2001:db8::/48^50-51
+mnt-by:     RSLAB-MNT
+source:     LABA
+
+route-set:  RS-LAB-CHILD
+members:    203.0.113.0/26^+, 192.0.2.0/25^28
+mp-members: 2001:db8::/49^52, 2001:db8:20::/48^+, RS-LAB-LEAF
+mnt-by:     RSLAB-MNT
+source:     LABA
+
+route-set:  RS-LAB-LEAF
+members:    198.51.100.128/25^27, 198.51.100.0/25
+mp-members: 2001:db8:10::/48, 2001:db8:2::/48^56
+mnt-by:     RSLAB-MNT
+source:     LABA
