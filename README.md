@@ -3,20 +3,26 @@
 `irrresolve` asks an IRRd server to expand one registry set recursively.
 `as-set` lists visible member ASNs. `route-set` lists selectors for IPv4 or
 IPv6 route announcements, including permitted prefix lengths. The CLI uses
-[`swift-irrd-client`](https://github.com/RouteObjects/swift-irrd-client)
+[`swift-irrd-client` 0.3.0](https://github.com/RouteObjects/swift-irrd-client/tree/0.3.0)
 for both lookups. It does not generate router configuration.
+
+New in [0.2.0](Documentation/ReleaseNotes/0.2.0.md): `route-set` resolves
+exact prefixes and RPSL length ranges. Existing `as-set` commands and
+output formats are unchanged.
 
 ## Build and run
 
-This development branch requires a sibling `../swift-irrd-client` checkout
-with route-set support (tested at `21c701b`). The released client 0.2.0 does
-not include this API. From the package root, with Swift 6.2 or newer:
+Use Swift 6.2 or newer on macOS 15+ or Linux. SwiftPM fetches the public
+dependencies; no sibling checkout is required. From the package root:
 
 ```sh
-swift build -c release
+swift build --force-resolved-versions -c release --product irrresolve
+.build/release/irrresolve --version  # 0.2.0
 .build/release/irrresolve as-set --help
 .build/release/irrresolve route-set --help
 ```
+
+The examples below use `irrresolve` for `.build/release/irrresolve`.
 
 ```text
 irrresolve as-set [--host HOST] [--port PORT] [--sources A,B]
@@ -36,14 +42,15 @@ for each complete IRRd response is 30. Compact Whois uses plaintext TCP.
 Both commands default to raw output (`--raw`). Choose `--json` or `-j` for
 a versioned JSON object. The query sources describe the session, not the
 registry or path of each member. These are registry results, not observed
-BGP announcements. Invalid input, failed lookups and malformed replies
-produce a nonzero exit status and a diagnostic on stderr, without partial
-results on stdout.
+BGP announcements. Both commands limit rendered output to 16 MiB. Invalid
+input, failed lookups, malformed replies and oversized results produce a
+nonzero exit status and a diagnostic on stderr, without partial results
+on stdout.
 
 ## AS-set membership
 
 For this example, assume a lab IRRd on port 4343 with the
-[AS-LAB fixture](https://github.com/RouteObjects/swift-irrd-client/tree/0.2.0/Tests/Fixtures/AS-LAB)
+[AS-LAB fixture](https://github.com/RouteObjects/swift-irrd-client/tree/0.3.0/Tests/Fixtures/AS-LAB)
 loaded into source `LABA`:
 
 ```sh
@@ -67,6 +74,14 @@ for a versioned object with numeric ASNs:
 An empty or not-found answer writes zero raw bytes or JSON with
 `"members":[]`. Membership has no IP family; `-4` and `-6` apply only to
 `route-set`.
+
+To look up origin prefixes for those ASNs, pipe the raw output into
+[`asroutes`](https://github.com/RouteObjects/asroutes) 0.4.0 or newer:
+
+```sh
+irrresolve as-set --host 127.0.0.1 --port 4343 --sources LABA AS-LAB |
+  asroutes -4 --stdin --host 127.0.0.1 --port 4343 --sources LABA
+```
 
 ## Route-set selectors
 
@@ -94,6 +109,10 @@ announcements within the base: `^+` includes the base and all more-specifics,
 range. A match on any selector is sufficient. The client removes identical
 selectors and sorts numerically without merging overlaps or enumerating subnets.
 
+For example, the first two selectors allow /26 and /27 announcements
+anywhere in `192.0.2.0/24`, but /28s only in its first half.
+`192.0.2.16/28` matches; `192.0.2.128/28` does not.
+
 The second command returns `schemaVersion: 1`, `kind: "route-set"`, the
 normalized `name`, `family` (`"ipv4"` or `"ipv6"`), the same `query` fields
 as above, and a `selectors` array. For example, its first selector is
@@ -108,15 +127,15 @@ IPv6 members; an empty answer does not establish that none exist.
 ## Test
 
 ```sh
-swift build
-swift test
+swift build --force-resolved-versions --product irrresolve
+swift test --force-resolved-versions
 python3 -B scripts/test-as-lab.py .build/debug/irrresolve
 python3 -B scripts/test-rs-lab.py .build/debug/irrresolve
 ```
 
 The scripts run the executable against a loopback IRRd peer and check raw
 and JSON output. The [RS-LAB expectations](Tests/Fixtures/RS-LAB/expected)
-and snapshot are copied verbatim from `swift-irrd-client` at `21c701b`.
+and snapshot match the [0.3.0 fixture](https://github.com/RouteObjects/swift-irrd-client/tree/0.3.0/Tests/Fixtures/RS-LAB).
 The tests check both families and 52 announcement decisions without
 contacting a public IRR or qualifying a live server's recursive expansion.
 

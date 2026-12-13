@@ -20,8 +20,8 @@ let package = Package(
     platforms: [.macOS(.v15)],
     products: [.executable(name: "irrresolve", targets: ["IRRResolveExecutable"])],
     dependencies: [
-        // CHANGE: Use the sibling checkout until the route-set API has a published tag.
-        .package(path: "../swift-irrd-client"),
+        // CHANGE: 0.3.0 is the first release with both AS-set and route-set resolution.
+        .package(url: "https://github.com/RouteObjects/swift-irrd-client.git", .upToNextMinor(from: "0.3.0")),
         .package(url: "https://github.com/RouteObjects/swift-cidr.git", .upToNextMinor(from: "0.11.0")),
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.7.0"),
     ],

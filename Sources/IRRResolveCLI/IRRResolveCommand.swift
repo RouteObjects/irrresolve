@@ -21,7 +21,7 @@ package struct IRRResolveCommand: AsyncParsableCommand {
     package static let configuration = CommandConfiguration(
         commandName: "irrresolve",
         abstract: "Resolve routing registry sets using compact IRRd Whois.",
-        version: "0.1.0",
+        version: "0.2.0",
         subcommands: [ASSetCommand.self, RouteSetCommand.self]
     )
 
