@@ -12,8 +12,10 @@ output formats are unchanged.
 
 ## Build and run
 
-Use Swift 6.2 or newer on macOS 15+ or Linux. SwiftPM fetches the public
-dependencies; no sibling checkout is required. From the package root:
+Use Swift 6.2 or newer on macOS 15+ or Linux. To build the [0.2.0 source
+release](https://github.com/RouteObjects/irrresolve/releases/tag/0.2.0),
+check out that tag. SwiftPM fetches public dependencies; no sibling
+checkout is required. From the package root:
 
 ```sh
 swift build --force-resolved-versions -c release --product irrresolve
@@ -124,6 +126,31 @@ either family fails the command. No visible selectors for the chosen
 family means zero raw bytes or `"selectors":[]` in JSON. A server can omit
 IPv6 members; an empty answer does not establish that none exist.
 
+## Generate routing policy definitions
+
+These optional pipelines use the same synthetic IRRd source as above.
+Put the tools on your `PATH`. An AS-set supplies numbers, while a route-set
+already supplies prefix selectors. Keep the permitted lengths intact.
+
+```bash
+set -o pipefail
+
+irrresolve as-set --host 127.0.0.1 --port 4343 --sources LABA AS-LAB |
+  asroutes -4 --stdin --host 127.0.0.1 --port 4343 --sources LABA |
+  prefixlist --vendor junos --name CUSTOMERS4
+
+irrresolve route-set -6 --host 127.0.0.1 --port 4343 --sources LABA RS-LAB |
+  prefixlist --vendor junos --name CUSTOMERS6 --rpsl-range
+
+irrresolve as-set --host 127.0.0.1 --port 4343 --sources LABA AS-LAB |
+  aspathfilter --vendor junos --name CUSTOMERS
+```
+
+Check each pipeline's exit status before using its output. The renderers
+reject empty input; they don't attach policy or change a router. A flat
+prefix list and a separate origin list cannot say which ASN belongs to
+each prefix. Use `asroutes --json` to retain that association.
+
 ## Test
 
 ```sh
@@ -139,6 +166,17 @@ and snapshot match the [0.3.0 fixture](https://github.com/RouteObjects/swift-irr
 The tests check both families and 52 announcement decisions without
 contacting a public IRR or qualifying a live server's recursive expansion.
 
+## RouteObjects ecosystem
+
+Other tools and libraries in the **Swift for Network Infrastructure** toolkit:
+
+- [swift-cidr](https://github.com/RouteObjects/swift-cidr) — Typed IP networks, prefix ranges and ASNs.
+- [swift-irrd-client](https://github.com/RouteObjects/swift-irrd-client) — The Swift library for IRRd queries.
+- [asroutes](https://github.com/RouteObjects/asroutes) — Direct IPv4 or IPv6 origin-route lookups.
+- [prefixlist](https://github.com/RouteObjects/prefixlist) — Exact prefix lists and length selectors.
+- [aspathfilter](https://github.com/RouteObjects/aspathfilter) — Terminal-AS matches for ordered paths.
+
 ## License
 
-[Apache License 2.0](LICENSE).
+[Apache License 2.0](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.txt)
+for dependency attribution and [SECURITY.md](SECURITY.md) for private reporting.
