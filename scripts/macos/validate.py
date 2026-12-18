@@ -17,6 +17,9 @@ from pathlib import Path
 
 TOOLS = ("irrresolve", "prefixlist", "aspathfilter")
 SPAN = "lib/libswiftCompatibilitySpan.dylib"
+SPAN_NAME = Path(SPAN).name
+SPAN_IMPORT = "@rpath/" + SPAN_NAME
+UNBUNDLED = "weak-unbundled"
 
 
 def require(ok, what):
@@ -47,10 +50,10 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def unpack(archive, sha256, tool, target):
+def unpack(archive, sha256, tool, target, bundled):
     require(digest(archive) == sha256, f"checksum mismatch: {archive.name}")
     expected = {tool, "LICENSE", "THIRD_PARTY_NOTICES.txt"}
-    if tool == "irrresolve":
+    if tool == "irrresolve" and bundled:
         expected.add(SPAN)
     # CHANGE: Never let tar choose output paths, create links or replace existing files.
     with tarfile.open(archive, "r:gz") as package:
@@ -70,7 +73,40 @@ def unpack(archive, sha256, tool, target):
     return binary
 
 
-def check_binary(binary, cpu, version, runtime_hash):
+def check_weak_span(loads, symbols):
+    # CHANGE: A successful launch on a newer OS can hide a required import.
+    # Check both the Mach-O load command and each imported symbol.
+    commands = re.findall(r"\bcmd (\w+)\s+cmdsize \d+\s+name " + re.escape(SPAN_IMPORT)
+                          + r" \(offset \d+\)", loads)
+    require(commands == ["LC_LOAD_WEAK_DYLIB"], "expected exactly one weak Span load command")
+    imports = [line for line in symbols.splitlines() if "(from libswiftCompatibilitySpan)" in line]
+    require(imports and all("weak external" in line for line in imports), "expected weak Span imports")
+
+
+def span_location(trace, bundled_path):
+    # CHANGE: dyld's 'not found:' is evidence of an absent weak dependency,
+    # not a cache hit. An empty trace or a search attempt alone proves neither.
+    paths = set()
+    missing = False
+    for line in trace.splitlines():
+        if line.endswith(f'not found: "{SPAN_IMPORT}"'):
+            missing = True
+        elif line.rstrip('"').endswith("/" + SPAN_NAME):
+            if "> /" in line:
+                paths.add(line.split("> ", 1)[1])
+            elif " found:" in line and "not found:" not in line:
+                paths.add(line.rstrip('"').rsplit('"', 1)[-1])
+    if not paths:
+        require(bundled_path is None and missing, "no conclusive Span trace")
+        return "absent"
+    if paths == {"/usr/lib/swift/" + SPAN_NAME}:
+        return "system"
+    require(bundled_path is not None and paths <= {str(bundled_path), str(bundled_path.resolve())},
+            "unexpected Swift runtime path")
+    return "bundled"
+
+
+def check_binary(binary, cpu, version, runtime):
     require(output("lipo", "-archs", binary) == cpu, "wrong or non-thin binary")
     output("codesign", "--verify", "--strict", binary)
     build = output("xcrun", "vtool", "-show-build", binary)
@@ -79,20 +115,24 @@ def check_binary(binary, cpu, version, runtime_hash):
     loads = output("otool", "-l", binary)
     rpaths = re.findall(r"^\s*path (.+) \(offset \d+\)", loads, re.M)
     resolver = binary.name == "irrresolve"
-    expected = ["/usr/lib/swift"] + (["@executable_path/lib"] if resolver else [])
+    bundled = resolver and runtime != UNBUNDLED
+    expected = ["/usr/lib/swift"] + (["@executable_path/lib"] if bundled else [])
     require(rpaths == expected, f"unexpected rpaths: {rpaths}")
     deps = [line.strip().split(" (compatibility")[0]
             for line in output("otool", "-L", binary).splitlines()[1:]]
     for dep in deps:
         require(dep.startswith(("/usr/lib/", "/System/Library/")) or
-                (resolver and dep == "@rpath/libswiftCompatibilitySpan.dylib"),
+                (resolver and dep == SPAN_IMPORT),
                 f"unexpected library: {dep}")
+    lib = binary.parent / SPAN if bundled else None
     if resolver:
-        lib = binary.parent / SPAN
-        require("@rpath/" + lib.name in deps, "missing compatibility runtime reference")
-        require(digest(lib) == runtime_hash, "unexpected compatibility library")
+        require(SPAN_IMPORT in deps, "missing compatibility runtime reference")
+    if bundled:
+        require(digest(lib) == runtime, "unexpected compatibility library")
         output("lipo", lib, "-verify_arch", cpu)
         output("codesign", "--verify", "--strict", "-R=anchor apple", lib)
+    elif resolver:
+        check_weak_span(loads, output("nm", "-m", "-u", binary))
 
     # CHANGE: Trace the unmodified executable. Never inject Xcode's Swift libraries.
     env = {k: v for k, v in os.environ.items() if not k.startswith("DYLD_")}
@@ -102,17 +142,9 @@ def check_binary(binary, cpu, version, runtime_hash):
                            check=True, timeout=20)
     require(trace.stdout == version + "\n", "unexpected version")
     if resolver:
-        # CHANGE: A shared cache hit may appear only as a successful search.
-        paths = [line.rstrip('"') for line in trace.stderr.splitlines()
-                 if ("found:" in line or "> /" in line) and line.rstrip('"').endswith("/" + lib.name)]
-        require(paths, "no compatibility library in dyld trace")
-        if all(p.endswith("/usr/lib/swift/" + lib.name) for p in paths):
-            location = "system"
-        else:
-            require(all(p.endswith(str(lib.resolve())) or p.endswith(str(lib)) for p in paths),
-                    "unexpected Swift runtime path")
-            location = "bundled"
-        print(f"irrresolve loaded {location} {lib.name} (Apple signature verified)")
+        location = span_location(trace.stderr, lib)
+        policy = "bundled (Apple signature verified)" if bundled else UNBUNDLED
+        print(f"irrresolve sha256={digest(binary)} policy={policy} {SPAN_NAME}={location}")
     print(f"PASS {binary.name} {version} {cpu}: signature, linkage, deployment target 15.0")
 
 
@@ -129,12 +161,15 @@ def exercise(root, bin_dir):
         [root / "aspathfilter/scripts/test-as-lab-pipeline.py", resolver, bin_dir / "aspathfilter",
          "--fixture", fixtures / "AS-LAB"],
     ]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("DYLD_")}
     for command in commands:
-        subprocess.run([sys.executable, "-B", *command], check=True, timeout=90)
+        subprocess.run([sys.executable, "-B", *command], env=env, check=True, timeout=90)
 
 
 def validate(root, cpu, target):
     manifest = json.loads((root / "candidates.json").read_text())
+    runtime = manifest["runtime"]
+    require(runtime == UNBUNDLED or re.fullmatch("[0-9a-f]{64}", runtime), "invalid runtime policy")
     suffix = "aarch64" if cpu == "arm64" else cpu
     bin_dir = target / "bin"
     bin_dir.mkdir()
@@ -145,8 +180,8 @@ def validate(root, cpu, target):
         name = f"{tool}-{version}-darwin-{suffix}.tar.gz"
         sha256 = item["sha256"][suffix]
         print(f"Checking {name} sha256={sha256} commit={item['commit']}", flush=True)
-        binary = unpack(root / name, sha256, tool, target / tool)
-        check_binary(binary, cpu, version, manifest["runtime"])
+        binary = unpack(root / name, sha256, tool, target / tool, runtime != UNBUNDLED)
+        check_binary(binary, cpu, version, runtime)
         (bin_dir / tool).symlink_to(binary)
     exercise(root, bin_dir)
 
