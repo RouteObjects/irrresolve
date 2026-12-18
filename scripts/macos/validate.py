@@ -91,7 +91,7 @@ def check_binary(binary, cpu, version, runtime_hash):
         lib = binary.parent / SPAN
         require("@rpath/" + lib.name in deps, "missing compatibility runtime reference")
         require(digest(lib) == runtime_hash, "unexpected compatibility library")
-        output("lipo", "-verify_arch", cpu, lib)
+        output("lipo", lib, "-verify_arch", cpu)
         output("codesign", "--verify", "--strict", "-R=anchor apple", lib)
 
     # CHANGE: Trace the unmodified executable. Never inject Xcode's Swift libraries.
