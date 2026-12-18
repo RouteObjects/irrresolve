@@ -9,6 +9,8 @@ checkouts plus the matching offline sample suite in Runbooks/irrresolve.
 Refresh the sample suite's expected versions when changing the release set.
 For a resolver with only a weak Span import, set darwin.irrresolveRuntime
 to {"mode": "weak-unbundled"} instead of the bundled library's name and SHA-256.
+For distribution validation, use the notarized manifest from the local signing
+runbook. Only its public verification policy goes into the authenticated packet.
 
 Future dispatch requires a separately approved, GPG-symmetric encrypted copy
 of this ZIP in the host repository and a one-run 64-character random hex key
@@ -60,12 +62,33 @@ def runtime_policy(runtime):
     return runtime["sha256"]
 
 
+def add_signing_policy(data, darwin, packages):
+    # CHANGE: Bind signed checks to the accepted executable bytes, not an
+    # independently selectable Actions input. No signing credentials leave the Mac.
+    if "developerID" not in darwin:
+        require("notarization" not in darwin and darwin.get("signing") != "Developer ID Application",
+                "missing Developer ID policy")
+        return
+    policy = darwin["developerID"]
+    require(darwin.get("notarization", {}).get("status") == "Accepted"
+            and data["runtime"] == "weak-unbundled" and isinstance(policy, dict)
+            and set(policy) == {"teamID", "identifiers", "sha256"},
+            "expected accepted Developer ID manifest")
+    for tool, item in packages.items():
+        for arch in ("x86_64", "aarch64"):
+            name = f"{tool}-{item['release']}-darwin-{arch}.tar.gz"
+            record, = [entry for entry in item["archives"] if entry["name"] == name]
+            require(record["binarySha256"] == policy["sha256"][tool][arch], "signed digest: " + name)
+    data["developerID"] = policy
+
+
 def prepare(workspace, bundle, destination):
     runbook = workspace / "Runbooks/irrresolve"
     manifest = json.loads((bundle / "manifest.json").read_text())
     packages = {p["name"]: p for p in manifest["packages"]}
     require(packages.keys() == SUITES.keys(), "unexpected package list")
     data = {"runtime": runtime_policy(manifest["darwin"]["irrresolveRuntime"]), "packages": {}}
+    add_signing_policy(data, manifest["darwin"], packages)
     files = {}
     for tool, paths in SUITES.items():
         item = packages[tool]

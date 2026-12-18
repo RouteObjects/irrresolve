@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -106,7 +107,55 @@ def span_location(trace, bundled_path):
     return "bundled"
 
 
-def check_binary(binary, cpu, version, runtime):
+def signing_policy(manifest):
+    # CHANGE: Only legacy rehearsal packets may omit this policy. A malformed
+    # policy must not silently select the weaker ad hoc validation path.
+    if "developerID" not in manifest:
+        return None
+    policy = manifest["developerID"]
+    require(manifest["runtime"] == UNBUNDLED and isinstance(policy, dict)
+            and isinstance(policy.get("teamID"), str) and re.fullmatch("[A-Z0-9]{10}", policy["teamID"])
+            and policy.get("identifiers") == {tool: f"com.routeobjects.{tool}" for tool in TOOLS},
+            "invalid Developer ID policy")
+    hashes = policy.get("sha256")
+    require(isinstance(hashes, dict) and hashes.keys() == set(TOOLS), "missing signed binary hashes")
+    for pair in hashes.values():
+        require(isinstance(pair, dict) and pair.keys() == {"aarch64", "x86_64"}
+                and all(isinstance(h, str) and re.fullmatch("[0-9a-f]{64}", h) for h in pair.values()),
+                "invalid signed binary hashes")
+    return policy
+
+
+def check_developer_id(binary, policy, suffix):
+    team = policy["teamID"]
+    identifier = policy["identifiers"][binary.name]
+    expected = policy["sha256"][binary.name][suffix]
+    require(digest(binary) == expected, f"signed executable digest mismatch: {binary.name}")
+    details = output("codesign", "--display", "--verbose=4", binary, stderr=subprocess.STDOUT)
+    require(f"TeamIdentifier={team}" in details.splitlines(), "unexpected signing team")
+    require(re.search(r"^Timestamp=\S", details, re.M), "missing secure timestamp")
+    require(re.search(r"^CodeDirectory .*flags=0x10000\(runtime\)", details, re.M),
+            "expected hardened runtime")
+    require(not output("codesign", "--display", "--entitlements", "-", binary, stderr=subprocess.DEVNULL),
+            "unexpected entitlements")
+
+    # CHANGE: Check the Developer ID intermediate and Application leaf, not
+    # just the displayed authority name. Standalone tools need online tickets.
+    requirement = ('anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists '
+                   'and certificate leaf[field.1.2.840.113635.100.6.1.13] exists '
+                   f'and certificate leaf[subject.OU] = "{team}" and identifier "{identifier}" '
+                   'and notarized')
+    for attempt in range(3):
+        try:
+            output("codesign", "--verify", "--strict", "--check-notarization", "-R=" + requirement, binary)
+            break
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            require(attempt < 2, f"Developer ID or notarization check failed: {binary.name}")
+            time.sleep(5)
+    print(f"{binary.name} sha256={expected} Developer ID Application, hardened runtime, notarized")
+
+
+def check_binary(binary, cpu, version, runtime, signing=None):
     require(output("lipo", "-archs", binary) == cpu, "wrong or non-thin binary")
     output("codesign", "--verify", "--strict", binary)
     build = output("xcrun", "vtool", "-show-build", binary)
@@ -134,14 +183,21 @@ def check_binary(binary, cpu, version, runtime):
     elif resolver:
         check_weak_span(loads, output("nm", "-m", "-u", binary))
 
-    # CHANGE: Trace the unmodified executable. Never inject Xcode's Swift libraries.
+    # CHANGE: Hardened code must launch without DYLD_* exceptions. Keep the
+    # trace mandatory for ad hoc rehearsals; signed tests prove native launch
+    # and weak linkage, not which image the loader selected.
     env = {k: v for k, v in os.environ.items() if not k.startswith("DYLD_")}
-    env["DYLD_PRINT_LIBRARIES"] = "1"
-    env["DYLD_PRINT_SEARCHING"] = "1"
+    if signing is not None:
+        check_developer_id(binary, signing, "aarch64" if cpu == "arm64" else cpu)
+    else:
+        env["DYLD_PRINT_LIBRARIES"] = "1"
+        env["DYLD_PRINT_SEARCHING"] = "1"
     trace = subprocess.run([binary, "--version"], env=env, capture_output=True, text=True,
                            check=True, timeout=20)
     require(trace.stdout == version + "\n", "unexpected version")
-    if resolver:
+    if resolver and signing is not None:
+        print(f"irrresolve policy={UNBUNDLED} (static linkage checks; no dyld trace)")
+    elif resolver:
         location = span_location(trace.stderr, lib)
         policy = "bundled (Apple signature verified)" if bundled else UNBUNDLED
         print(f"irrresolve sha256={digest(binary)} policy={policy} {SPAN_NAME}={location}")
@@ -168,6 +224,7 @@ def exercise(root, bin_dir):
 
 def validate(root, cpu, target):
     manifest = json.loads((root / "candidates.json").read_text())
+    signing = signing_policy(manifest)
     runtime = manifest["runtime"]
     require(runtime == UNBUNDLED or re.fullmatch("[0-9a-f]{64}", runtime), "invalid runtime policy")
     suffix = "aarch64" if cpu == "arm64" else cpu
@@ -181,7 +238,7 @@ def validate(root, cpu, target):
         sha256 = item["sha256"][suffix]
         print(f"Checking {name} sha256={sha256} commit={item['commit']}", flush=True)
         binary = unpack(root / name, sha256, tool, target / tool, runtime != UNBUNDLED)
-        check_binary(binary, cpu, version, runtime)
+        check_binary(binary, cpu, version, runtime, signing)
         (bin_dir / tool).symlink_to(binary)
     exercise(root, bin_dir)
 
