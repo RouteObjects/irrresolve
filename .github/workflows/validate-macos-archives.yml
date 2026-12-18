@@ -1,0 +1,75 @@
+name: Validate macOS release archives
+
+# Manual only, including calls from another manual workflow in this repository.
+# The macos-archive-validation environment must be restricted to main. Its
+# temporary MACOS_KEY_<packet_sha256> secret is the only decryption authority.
+"on":
+  workflow_dispatch:
+    inputs:
+      blob:
+        description: Git blob ID of the GPG-encrypted validation packet in this repository
+        type: string
+        required: true
+      packet_sha256:
+        description: SHA-256 of the reviewed plaintext packet, not its passphrase
+        type: string
+        required: true
+  workflow_call:
+    inputs:
+      blob:
+        type: string
+        required: true
+      packet_sha256:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    name: macOS 15 / ${{ matrix.cpu }}
+    environment: macos-archive-validation
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-15-intel, cpu: x86_64 }
+          - { runner: macos-15, cpu: arm64 }
+
+    steps:
+      - name: Check out validation scripts
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/macos
+
+      - name: Fetch encrypted inputs by object ID
+        shell: bash
+        env:
+          BLOB: ${{ inputs.blob }}
+          PACKET_SHA256: ${{ inputs.packet_sha256 }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$BLOB" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$PACKET_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/$BLOB" \
+            -H 'Accept: application/vnd.github.raw+json' > "$RUNNER_TEMP/inputs.gpg"
+          test "$(git hash-object --no-filters "$RUNNER_TEMP/inputs.gpg")" = "$BLOB"
+
+      # CHANGE: Bind the temporary key to the approved input digest. Neither
+      # the token nor the key is passed to candidate binaries or test scripts.
+      - name: Authenticate and unpack the reviewed test packet
+        env:
+          PACKET_SHA256: ${{ inputs.packet_sha256 }}
+          PACKET_KEY: ${{ secrets[format('MACOS_KEY_{0}', inputs.packet_sha256)] }}
+        run: python3 -I scripts/macos/packet.py restore "$RUNNER_TEMP/inputs.gpg" "$RUNNER_TEMP/inputs"
+
+      - name: Verify native host, binaries and offline pipeline results
+        env:
+          CPU: ${{ matrix.cpu }}
+        run: python3 -I -u scripts/macos/validate.py "$RUNNER_TEMP/inputs" "$CPU"
