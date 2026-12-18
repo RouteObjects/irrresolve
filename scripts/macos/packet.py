@@ -7,6 +7,8 @@ Use a private output path outside all repositories. The dry run must include
 manifest.json and per-tool SHA256SUMS. The workspace contains the three tool
 checkouts plus the matching offline sample suite in Runbooks/irrresolve.
 Refresh the sample suite's expected versions when changing the release set.
+For a resolver with only a weak Span import, set darwin.irrresolveRuntime
+to {"mode": "weak-unbundled"} instead of the bundled library's name and SHA-256.
 
 Future dispatch requires a separately approved, GPG-symmetric encrypted copy
 of this ZIP in the host repository and a one-run 64-character random hex key
@@ -46,12 +48,24 @@ def require(ok, reason):
         raise SystemExit("FAIL: " + reason)
 
 
+def runtime_policy(runtime):
+    # CHANGE: Bind the packaging decision to the authenticated packet. A missing
+    # checksum must never turn a bundled build into an unbundled one.
+    if runtime == {"mode": "weak-unbundled"}:
+        return runtime["mode"]
+    require(isinstance(runtime, dict) and "mode" not in runtime
+            and runtime.get("name") == "lib/libswiftCompatibilitySpan.dylib"
+            and re.fullmatch("[0-9a-f]{64}", runtime.get("sha256", "")),
+            "invalid resolver runtime policy")
+    return runtime["sha256"]
+
+
 def prepare(workspace, bundle, destination):
     runbook = workspace / "Runbooks/irrresolve"
     manifest = json.loads((bundle / "manifest.json").read_text())
     packages = {p["name"]: p for p in manifest["packages"]}
     require(packages.keys() == SUITES.keys(), "unexpected package list")
-    data = {"runtime": manifest["darwin"]["irrresolveRuntime"]["sha256"], "packages": {}}
+    data = {"runtime": runtime_policy(manifest["darwin"]["irrresolveRuntime"]), "packages": {}}
     files = {}
     for tool, paths in SUITES.items():
         item = packages[tool]

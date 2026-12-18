@@ -46,6 +46,10 @@ jobs:
         if: matrix.arch == 'x86_64'
         run: swift format lint --strict --recursive --configuration .swift-format.json Package.swift Sources Tests
 
+      # CHANGE: Test both packaging policies without running macOS jobs on pull requests.
+      - name: Test macOS archive validation rules
+        run: python3 -B -m unittest discover -s scripts/macos
+
       - name: Build debug executable with pinned dependencies
         run: swift build --force-resolved-versions --product irrresolve
 
