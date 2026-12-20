@@ -10,10 +10,21 @@ New in [0.2.0](Documentation/ReleaseNotes/0.2.0.md): `route-set` resolves
 exact prefixes and RPSL length ranges. Existing `as-set` commands and
 output formats are unchanged.
 
+## Install with Homebrew
+
+The [RouteObjects tap](https://github.com/RouteObjects/homebrew-tap) provides
+prebuilt binaries for macOS 15+ and Linux on ARM64 and x86_64. No Swift
+toolchain is required.
+
+```sh
+brew install RouteObjects/tap/irrresolve
+irrresolve --version
+```
+
 ## Build and run
 
-Use Swift 6.2 or newer on macOS 15+ or Linux. To build the [0.2.0 source
-release](https://github.com/RouteObjects/irrresolve/releases/tag/0.2.0),
+To build from source, use Swift 6.2 or later on macOS 15+ or Linux.
+For the [0.2.0 source release](https://github.com/RouteObjects/irrresolve/releases/tag/0.2.0),
 check out that tag. SwiftPM fetches public dependencies; no sibling
 checkout is required. From the package root:
 
